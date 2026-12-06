@@ -16,6 +16,17 @@ android {
         versionName = "1.1.1"
     }
 
+    // Must stay the same key as the installed app, or Android refuses updates.
+    // CI passes the keystore path in SIGNING_KEYSTORE; locally the standard debug keystore is used.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file(System.getenv("SIGNING_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

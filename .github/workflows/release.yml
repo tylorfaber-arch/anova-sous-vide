@@ -36,8 +36,8 @@ jobs:
             echo "::error::Missing DEBUG_KEYSTORE_B64 secret. Without it the APK can't update the installed app."
             exit 1
           fi
-          mkdir -p ~/.android
-          echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/debug.keystore"
+          echo "SIGNING_KEYSTORE=$RUNNER_TEMP/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Read version
         id: version
@@ -55,6 +55,15 @@ jobs:
 
       - name: Build APK
         run: ./gradlew assembleDebug --no-daemon
+
+      - name: Check signing key
+        run: |
+          cert=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -m1 SHA-256 | awk '{print $NF}')
+          echo "Signed with $cert"
+          if [ "$cert" != "0b55d0609c324bb855f3b8e2656fb0b354fff130d673d34500b584e400cab40d" ]; then
+            echo "::error::APK is signed with the wrong key; phones would refuse the update."
+            exit 1
+          fi
 
       - name: Rename APK
         run: cp app/build/outputs/apk/debug/app-debug.apk "SousVide-${{ steps.version.outputs.name }}.apk"
