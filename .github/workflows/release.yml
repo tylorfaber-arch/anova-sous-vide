@@ -58,7 +58,8 @@ jobs:
 
       - name: Check signing key
         run: |
-          cert=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -m1 SHA-256 | awk '{print $NF}')
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          cert=$("$apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -m1 SHA-256 | awk '{print $NF}')
           echo "Signed with $cert"
           if [ "$cert" != "0b55d0609c324bb855f3b8e2656fb0b354fff130d673d34500b584e400cab40d" ]; then
             echo "::error::APK is signed with the wrong key; phones would refuse the update."
