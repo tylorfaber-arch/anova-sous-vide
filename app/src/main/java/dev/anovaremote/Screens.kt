@@ -246,71 +246,6 @@ fun CustomCard(enabled: Boolean, onClick: () -> Unit) {
     }
 }
 
-// ==================================================================================== Recipes tab
-
-@Composable
-fun RecipesTab(unit: String, onOpen: (Recipe) -> Unit) {
-    var cat by remember { mutableStateOf("All") }
-    val list = if (cat == "All") RECIPES else RECIPES.filter { it.category == cat }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CATEGORIES.forEach { c -> FilterChip(selected = cat == c, onClick = { cat = c }, label = { Text(c) }) }
-        }
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(list, key = { it.name }) { r ->
-                Card(onClick = { onOpen(r) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(r.name, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            r.summary, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-                        )
-                        Text(
-                            "${fmtTemp(fToC(r.tempF), unit, 0)} · ${r.timeRange} · ${r.category}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun RecipeDetail(r: Recipe, unit: String, canCook: Boolean, onCook: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(onClick = {}, label = { Text(fmtTemp(fToC(r.tempF), unit, 0)) })
-            AssistChip(onClick = {}, label = { Text(r.timeRange) })
-            AssistChip(onClick = {}, label = { Text(r.category) })
-        }
-        Text(r.summary, style = MaterialTheme.typography.bodyLarge)
-        Button(onClick = onCook, enabled = canCook, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Text("Cook this: ${fmtTemp(fToC(r.tempF), unit, 0)} for ${fmtLength(r.minutes)}")
-        }
-        SectionTitle("Ingredients")
-        r.ingredients.forEach { Text("•  $it", style = MaterialTheme.typography.bodyMedium) }
-        SectionTitle("Steps")
-        r.steps.forEachIndexed { i, step ->
-            Row {
-                Text("${i + 1}.", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.widthIn(min = 24.dp))
-                Text(step, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-    }
-}
 
 // ==================================================================================== History tab
 
@@ -471,7 +406,7 @@ fun AskTab(
         chat.add(msg)
         input = ""; photo = null; error = null; thinking = true
         scope.launch {
-            Gemini.ask(Store.geminiKey, Store.geminiModel, chat.toList())
+            Gemini.ask(chat.toList())
                 .onSuccess { chat.add(it) }
                 .onFailure { error = it.message ?: "Something went wrong" }
             thinking = false

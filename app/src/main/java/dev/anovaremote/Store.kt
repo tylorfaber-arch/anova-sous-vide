@@ -38,11 +38,61 @@ object Store {
     private val _history = MutableStateFlow<List<CookEntry>>(emptyList())
     val history: StateFlow<List<CookEntry>> = _history
 
+    private val _recipes = MutableStateFlow<List<Recipe>>(emptyList())
+    /** Recipes imported from the web, newest first. */
+    val myRecipes: StateFlow<List<Recipe>> = _recipes
+
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
         sp = ctx.applicationContext.getSharedPreferences("store", Context.MODE_PRIVATE)
         _presets.value = runCatching { parsePresets(JSONArray(sp.getString("presets", "[]"))) }.getOrDefault(emptyList())
         _history.value = runCatching { parseHistory(JSONArray(sp.getString("history", "[]"))) }.getOrDefault(emptyList())
+        _recipes.value = runCatching { parseRecipes(JSONArray(sp.getString("recipes", "[]"))) }.getOrDefault(emptyList())
+    }
+
+    // ---------------------------------------------------------------- imported recipes
+
+    fun saveRecipe(r: Recipe): Recipe {
+        val withId = if (r.id.isBlank()) r.copy(id = UUID.randomUUID().toString()) else r
+        val rest = _recipes.value.filter { it.id != withId.id }
+        _recipes.value = if (rest.size == _recipes.value.size) listOf(withId) + rest
+        else _recipes.value.map { if (it.id == withId.id) withId else it }
+        writeRecipes()
+        return withId
+    }
+
+    fun deleteRecipe(id: String) {
+        _recipes.value = _recipes.value.filter { it.id != id }
+        writeRecipes()
+    }
+
+    fun findBySource(url: String) = _recipes.value.firstOrNull { it.sourceUrl == url }
+
+    private fun writeRecipes() {
+        val a = JSONArray()
+        _recipes.value.forEach { r ->
+            a.put(JSONObject().put("id", r.id).put("name", r.name).put("category", r.category)
+                .put("tempF", r.tempF ?: JSONObject.NULL).put("minutes", r.minutes ?: JSONObject.NULL)
+                .put("timeRange", r.timeRange).put("summary", r.summary)
+                .put("ingredients", JSONArray(r.ingredients)).put("steps", JSONArray(r.steps))
+                .put("sourceUrl", r.sourceUrl ?: JSONObject.NULL).put("site", r.site ?: JSONObject.NULL)
+                .put("imageUrl", r.imageUrl ?: JSONObject.NULL))
+        }
+        sp.edit().putString("recipes", a.toString()).apply()
+    }
+
+    private fun parseRecipes(a: JSONArray) = (0 until a.length()).map {
+        val o = a.getJSONObject(it)
+        fun strs(k: String) = o.optJSONArray(k)?.let { arr -> (0 until arr.length()).map { i -> arr.getString(i) } } ?: emptyList()
+        fun str(k: String) = if (o.isNull(k)) null else o.optString(k).ifBlank { null }
+        Recipe(
+            name = o.getString("name"), category = o.optString("category", "Other"),
+            tempF = if (o.isNull("tempF")) null else o.getDouble("tempF"),
+            minutes = if (o.isNull("minutes")) null else o.getInt("minutes"),
+            timeRange = o.optString("timeRange"), summary = o.optString("summary"),
+            ingredients = strs("ingredients"), steps = strs("steps"),
+            sourceUrl = str("sourceUrl"), site = str("site"), imageUrl = str("imageUrl"), id = o.getString("id"),
+        )
     }
 
     // ---------------------------------------------------------------- settings

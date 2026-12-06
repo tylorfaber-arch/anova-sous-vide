@@ -29,8 +29,11 @@ object Gemini {
         .callTimeout(150, TimeUnit.SECONDS)
         .build()
 
+    val available get() = Store.geminiKey.isNotBlank()
+
     private val SYSTEM = """
         You are a friendly sous vide cooking assistant inside an app that controls an Anova Precision Cooker Mini.
+        The user already knows the basics of sous vide (bagging, water bath, searing); don't explain them unless asked.
         Give clear, practical answers. Keep them short: a few sentences or a short list. No markdown headings.
         Always give temperatures in Fahrenheit (Celsius in parentheses) and times as a range.
         Follow food-safety guidance: mention pasteurization when poultry, pork or long low-temperature cooks are involved,
@@ -43,39 +46,19 @@ object Gemini {
 
     private val cookLine = Regex("""\n?\s*COOK\s*(\{[^\n]*\})\s*$""")
 
-    /** Sends the conversation; returns the assistant's reply, with any COOK suggestion parsed out. */
-    suspend fun ask(key: String, model: String, history: List<ChatMsg>): Result<ChatMsg> = withContext(Dispatchers.IO) {
-        askOnce(key, model, history).recoverCatching { e ->
-            throw if (e is java.io.InterruptedIOException || e is java.net.SocketTimeoutException)
-                Exception("Gemini took too long to answer. Try again, or try a faster model like gemini-3.5-flash-lite in Settings.")
-            else if (e is java.net.UnknownHostException) Exception("No internet connection.")
-            else e
-        }
-    }
+    // ---------------------------------------------------------------- low level
 
-    private fun askOnce(key: String, model: String, history: List<ChatMsg>): Result<ChatMsg> =
-        runCatching {
-            val contents = JSONArray()
-            history.forEach { m ->
-                val parts = JSONArray()
-                m.image?.let {
-                    parts.put(JSONObject().put("inlineData", JSONObject()
-                        .put("mimeType", "image/jpeg")
-                        .put("data", Base64.encodeToString(it, Base64.NO_WRAP))))
-                }
-                val text = if (m.fromUser) m.text.ifBlank { "What is this and how should I sous vide it?" }
-                else m.text + (m.cook?.let { "\nCOOK {\"name\":\"${it.name}\",\"tempF\":${it.tempF},\"minutes\":${it.minutes}}" } ?: "")
-                parts.put(JSONObject().put("text", text))
-                contents.put(JSONObject().put("role", if (m.fromUser) "user" else "model").put("parts", parts))
-            }
-            val body = JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
-                .put("contents", contents)
-            val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent")
-                .header("x-goog-api-key", key.trim())
-                .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+    /** Sends a generateContent request and returns the answer text (thoughts excluded). Throws readable errors. */
+    suspend fun generate(body: JSONObject): String = withContext(Dispatchers.IO) {
+        val key = Store.geminiKey
+        val model = Store.geminiModel
+        if (key.isBlank()) error("Add a Gemini API key in Settings first.")
+        val req = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/${model.trim()}:generateContent")
+            .header("x-goog-api-key", key.trim())
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        try {
             http.newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 val j = runCatching { JSONObject(raw) }.getOrNull()
@@ -96,10 +79,49 @@ object Gemini {
                         if (!p.optBoolean("thought")) append(p.optString("text"))
                     }
                 }.trim()
-                if (text.isBlank()) error("Gemini returned an empty answer. Try rephrasing.")
-                parse(text)
+                if (text.isBlank()) error("Gemini returned an empty answer. Try again.")
+                text
             }
+        } catch (e: java.io.InterruptedIOException) {
+            error("Gemini took too long to answer. Try again, or try a faster model like gemini-3.5-flash-lite in Settings.")
+        } catch (e: java.net.UnknownHostException) {
+            error("No internet connection.")
         }
+    }
+
+    private fun userText(text: String) = JSONObject().put("role", "user")
+        .put("parts", JSONArray().put(JSONObject().put("text", text)))
+
+    /** One-shot prompt; with json=true the model must answer with JSON only. */
+    suspend fun prompt(text: String, json: Boolean = false, search: Boolean = false): String {
+        val body = JSONObject().put("contents", JSONArray().put(userText(text)))
+        if (json) body.put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+        if (search) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+        return generate(body)
+    }
+
+    // ---------------------------------------------------------------- chat
+
+    /** Sends the conversation; returns the assistant's reply, with any COOK suggestion parsed out. */
+    suspend fun ask(history: List<ChatMsg>): Result<ChatMsg> = runCatching {
+        val contents = JSONArray()
+        history.forEach { m ->
+            val parts = JSONArray()
+            m.image?.let {
+                parts.put(JSONObject().put("inlineData", JSONObject()
+                    .put("mimeType", "image/jpeg")
+                    .put("data", Base64.encodeToString(it, Base64.NO_WRAP))))
+            }
+            val text = if (m.fromUser) m.text.ifBlank { "What is this and how should I sous vide it?" }
+            else m.text + (m.cook?.let { "\nCOOK {\"name\":\"${it.name}\",\"tempF\":${it.tempF},\"minutes\":${it.minutes}}" } ?: "")
+            parts.put(JSONObject().put("text", text))
+            contents.put(JSONObject().put("role", if (m.fromUser) "user" else "model").put("parts", parts))
+        }
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+            .put("contents", contents)
+        parse(generate(body))
+    }
 
     private fun parse(text: String): ChatMsg {
         val m = cookLine.find(text) ?: return ChatMsg(false, clean(text))
@@ -111,11 +133,22 @@ object Gemini {
     }
 
     /** Plain-text display: drop markdown emphasis and turn list markers into bullets. */
-    private fun clean(t: String) = t
+    fun clean(t: String) = t
         .replace(Regex("""\*\*(.+?)\*\*"""), "$1")
         .replace(Regex("""(?m)^\s*[*-]\s+"""), "• ")
         .replace(Regex("""(?m)^#+\s*"""), "")
         .trim()
+
+    /** Pulls the first JSON object or array out of a model answer (tolerates ```json fences and chatter). */
+    fun jsonIn(text: String, array: Boolean): String? {
+        val open = if (array) '[' else '{'
+        val close = if (array) ']' else '}'
+        val a = text.indexOf(open)
+        val b = text.lastIndexOf(close)
+        return if (a >= 0 && b > a) text.substring(a, b + 1) else null
+    }
+
+    // ---------------------------------------------------------------- photos
 
     /** Loads a picked photo, shrinks it to at most 1024px, and returns JPEG bytes. */
     fun loadImage(ctx: Context, uri: Uri): ByteArray? = runCatching {

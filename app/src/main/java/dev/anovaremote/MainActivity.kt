@@ -77,12 +77,28 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+/** A recipe link shared into the app, waiting for the Home screen to import it. */
+object Incoming {
+    val url = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         CookService.ensureChannels(this)
+        if (savedInstanceState == null) handleShare(intent)
         setContent { AppTheme { App() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    private fun handleShare(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_SEND) return
+        Importer.urlIn(intent.getStringExtra(android.content.Intent.EXTRA_TEXT))?.let { Incoming.url.value = it }
     }
 
     override fun onStart() {
@@ -212,6 +228,8 @@ fun Home(onChangeToken: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     val chat = remember { mutableStateListOf<ChatMsg>() }
+    var importing by remember { mutableStateOf(false) }
+    val incoming by Incoming.url.collectAsStateWithLifecycle()
 
     LaunchedEffect(s.cooking) { if (s.cooking) CookService.start(ctx) }
 
@@ -222,6 +240,25 @@ fun Home(onChangeToken: () -> Unit) {
             busy = false
             snack.showSnackbar(err ?: success)
         }
+    }
+
+    fun importRecipe(url: String) {
+        Store.findBySource(url)?.let { tab = Tab.Recipes; recipe = it; return }
+        scope.launch {
+            importing = true
+            Importer.import(url)
+                .onSuccess { r ->
+                    val saved = Store.saveRecipe(r)
+                    tab = Tab.Recipes; recipe = saved; settings = false
+                    if (saved.tempF == null) snack.showSnackbar("Imported. Couldn't find the temperature; tap Edit to set it.")
+                }
+                .onFailure { snack.showSnackbar(it.message ?: "Couldn't import that recipe") }
+            importing = false
+        }
+    }
+
+    LaunchedEffect(incoming) {
+        incoming?.let { Incoming.url.value = null; importRecipe(it) }
     }
 
     if (settings) {
@@ -276,8 +313,14 @@ fun Home(onChangeToken: () -> Unit) {
         Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
             when (tab) {
                 Tab.Cook -> CookTab(s, busy, canCook, onCook = { chosen = it }, onStop = { confirmStop = true })
-                Tab.Recipes -> recipe?.let { RecipeDetail(it, s.unit, canCook) { chosen = it.asPreset() } }
-                    ?: RecipesTab(s.unit) { recipe = it }
+                Tab.Recipes -> recipe?.let { r ->
+                    RecipeDetail(
+                        r, s.unit, canCook,
+                        onCook = { chosen = r.asPreset() },
+                        onChanged = { recipe = it },
+                        onDeleted = { recipe = null },
+                    )
+                } ?: RecipesTab(s.unit, onOpen = { recipe = it }, onImport = ::importRecipe, onSettings = { settings = true })
                 Tab.History -> HistoryTab(s.unit, canCook) { chosen = it }
                 Tab.Ask -> AskTab(chat, s.unit, canCook, onCook = { chosen = it }, onSettings = { settings = true })
             }
@@ -299,6 +342,20 @@ fun Home(onChangeToken: () -> Unit) {
                 act("Cook started: $name") {
                     Store.setPending(name)
                     Anova.startCook(temp, s.unit, secs)
+                }
+            },
+        )
+    }
+
+    if (importing) {
+        AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text("Importing recipe…") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.CircularProgressIndicator(Modifier.padding(end = 16.dp))
+                    Text("Reading the page and finding the temperature and time.")
                 }
             },
         )
