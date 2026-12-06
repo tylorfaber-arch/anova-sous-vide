@@ -115,6 +115,7 @@ fun App() {
     val ctx = LocalContext.current
     var token by remember { mutableStateOf(Prefs.token(ctx)) }
     AskForNotifications()
+    UpdatePrompt()
     if (token == null) {
         SetupScreen { new ->
             Prefs.setToken(ctx, new)

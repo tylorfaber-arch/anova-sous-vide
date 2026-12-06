@@ -21,7 +21,13 @@ data class ChatMsg(val fromUser: Boolean, val text: String, val image: ByteArray
 
 /** Calls the Gemini API (generativelanguage.googleapis.com) with a key from Google AI Studio. */
 object Gemini {
-    private val http = OkHttpClient.Builder().callTimeout(120, TimeUnit.SECONDS).build()
+    // Thinking models can take a while before the first byte, so the 10 s OkHttp default read timeout is far too short.
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(150, TimeUnit.SECONDS)
+        .build()
 
     private val SYSTEM = """
         You are a friendly sous vide cooking assistant inside an app that controls an Anova Precision Cooker Mini.
@@ -39,6 +45,15 @@ object Gemini {
 
     /** Sends the conversation; returns the assistant's reply, with any COOK suggestion parsed out. */
     suspend fun ask(key: String, model: String, history: List<ChatMsg>): Result<ChatMsg> = withContext(Dispatchers.IO) {
+        askOnce(key, model, history).recoverCatching { e ->
+            throw if (e is java.io.InterruptedIOException || e is java.net.SocketTimeoutException)
+                Exception("Gemini took too long to answer. Try again, or try a faster model like gemini-3.5-flash-lite in Settings.")
+            else if (e is java.net.UnknownHostException) Exception("No internet connection.")
+            else e
+        }
+    }
+
+    private fun askOnce(key: String, model: String, history: List<ChatMsg>): Result<ChatMsg> =
         runCatching {
             val contents = JSONArray()
             history.forEach { m ->
@@ -85,7 +100,6 @@ object Gemini {
                 parse(text)
             }
         }
-    }
 
     private fun parse(text: String): ChatMsg {
         val m = cookLine.find(text) ?: return ChatMsg(false, clean(text))
