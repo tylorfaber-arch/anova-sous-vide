@@ -1,0 +1,75 @@
+# Builds the APK on every push to main. If versionName in app/build.gradle.kts has no
+# release yet, publishes one (tag v<versionName>) with the APK attached, so the app's
+# "Update available" prompt picks it up. Bump versionCode + versionName to ship.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore signing key
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_B64" ]; then
+            echo "::error::Missing DEBUG_KEYSTORE_B64 secret. Without it the APK can't update the installed app."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+
+      - name: Read version
+        id: version
+        run: |
+          v=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v$v already exists; this run only checks that the app builds."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Build APK
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk "SousVide-${{ steps.version.outputs.name }}.apk"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SousVide-${{ steps.version.outputs.name }}
+          path: SousVide-${{ steps.version.outputs.name }}.apk
+
+      - name: Publish release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git log -1 --format=%B | grep -v '^Co-Authored-By:' > notes.txt
+          gh release create "v${{ steps.version.outputs.name }}" "SousVide-${{ steps.version.outputs.name }}.apk" \
+            --title "Sous Vide ${{ steps.version.outputs.name }}" --notes-file notes.txt

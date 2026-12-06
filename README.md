@@ -25,7 +25,12 @@ The token is stored only on the phone and is sent only to `devices.anovaculinary
 Get a free API key at https://aistudio.google.com/apikey and paste it in Settings. The key is stored only
 on the phone and sent only to Google's Gemini API.
 
-## Build
+## Making changes
+
+Bump `versionCode` and `versionName` in `app/build.gradle.kts` and push to `main`. GitHub Actions builds the
+APK and publishes a release, and the app offers the update next time it opens. See `CLAUDE.md` for details.
+
+## Build locally
 
 Needs JDK 17 and the Android SDK (platform 35).
 
