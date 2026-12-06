@@ -5,49 +5,49 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -58,22 +58,22 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -115,15 +115,14 @@ fun App() {
     val ctx = LocalContext.current
     var token by remember { mutableStateOf(Prefs.token(ctx)) }
     AskForNotifications()
-    val t = token
-    if (t == null) {
+    if (token == null) {
         SetupScreen { new ->
             Prefs.setToken(ctx, new)
             token = new
             Anova.connect(new)
         }
     } else {
-        MainScreen(onChangeToken = {
+        Home(onChangeToken = {
             Anova.disconnect()
             Prefs.setToken(ctx, null)
             token = null
@@ -188,24 +187,31 @@ fun SetupScreen(onSave: (String) -> Unit) {
     }
 }
 
-// ------------------------------------------------------------------------------------ main
+// ------------------------------------------------------------------------------------ home
 
-@OptIn(ExperimentalMaterial3Api::class)
+enum class Tab(val label: String, val icon: ImageVector) {
+    Cook("Cook", Icons.Default.Home),
+    Recipes("Recipes", Icons.AutoMirrored.Filled.List),
+    History("History", Icons.Default.DateRange),
+    Ask("Ask AI", Icons.Default.Face),
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun MainScreen(onChangeToken: () -> Unit) {
+fun Home(onChangeToken: () -> Unit) {
     val s by Anova.state.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val snack = remember { SnackbarHostState() }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var tab by rememberSaveable { mutableStateOf(Tab.Cook) }
+    var recipe by remember { mutableStateOf<Recipe?>(null) }
     var chosen by remember { mutableStateOf<Preset?>(null) }
     var confirmStop by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    val chat = remember { mutableStateListOf<ChatMsg>() }
 
-    LaunchedEffect(Unit) {
-        while (true) { delay(1000); now = System.currentTimeMillis() }
-    }
     LaunchedEffect(s.cooking) { if (s.cooking) CookService.start(ctx) }
 
     fun act(success: String, block: suspend () -> String?) {
@@ -217,12 +223,28 @@ fun MainScreen(onChangeToken: () -> Unit) {
         }
     }
 
+    if (settings) {
+        SettingsScreen(onBack = { settings = false }, onChangeToken = onChangeToken)
+        return
+    }
+
+    BackHandler(enabled = recipe != null) { recipe = null }
+    BackHandler(enabled = recipe == null && tab != Tab.Cook) { tab = Tab.Cook }
+
     val other = if (s.unit == "F") "C" else "F"
+    val canCook = s.hasCooker && !busy
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(s.cookerName ?: "Sous Vide") },
+                title = {
+                    Text(recipe?.name ?: if (tab == Tab.Cook) (s.cookerName ?: "Sous Vide") else tab.label, maxLines = 1)
+                },
+                navigationIcon = {
+                    if (recipe != null) {
+                        IconButton(onClick = { recipe = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    }
+                },
                 actions = {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -231,39 +253,32 @@ fun MainScreen(onChangeToken: () -> Unit) {
                             enabled = s.hasCooker,
                             onClick = { menu = false; act("Switched to °$other") { Anova.setUnit(other) } },
                         )
-                        DropdownMenuItem(
-                            text = { Text("Change token") },
-                            onClick = { menu = false; onChangeToken() },
-                        )
+                        DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; settings = true })
                     }
                 },
             )
         },
+        bottomBar = {
+            NavigationBar {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = tab == t,
+                        onClick = { tab = t; recipe = null },
+                        icon = { Icon(t.icon, null) },
+                        label = { Text(t.label) },
+                    )
+                }
+            }
+        },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(160.dp),
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = pad.calculateTopPadding() + 8.dp,
-                bottom = pad.calculateBottomPadding() + 24.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                StatusCard(s, now, busy, onStop = { confirmStop = true }, onRetry = { Anova.retry() })
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    if (s.cooking) "Start something else" else "Start a cook",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            items(PRESETS) { p -> PresetCard(p, s.unit, enabled = s.hasCooker && !busy) { chosen = p } }
-            item {
-                CustomCard(enabled = s.hasCooker && !busy) { chosen = Preset("Custom cook", "", 135.0, 60) }
+        Box(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
+            when (tab) {
+                Tab.Cook -> CookTab(s, busy, canCook, onCook = { chosen = it }, onStop = { confirmStop = true })
+                Tab.Recipes -> recipe?.let { RecipeDetail(it, s.unit, canCook) { chosen = it.asPreset() } }
+                    ?: RecipesTab(s.unit) { recipe = it }
+                Tab.History -> HistoryTab(s.unit, canCook) { chosen = it }
+                Tab.Ask -> AskTab(chat, s.unit, canCook, onCook = { chosen = it }, onSettings = { settings = true })
             }
         }
     }
@@ -274,9 +289,16 @@ fun MainScreen(onChangeToken: () -> Unit) {
             unit = s.unit,
             replacing = s.cooking,
             onDismiss = { chosen = null },
-            onStart = { temp, secs ->
+            onStart = { temp, secs, name, save ->
                 chosen = null
-                act("Cook started") { Anova.startCook(temp, s.unit, secs) }
+                if (save) {
+                    val tempF = if (s.unit == "F") temp else temp * 9 / 5 + 32
+                    Store.savePreset(Preset(name, fmtLength(secs / 60), tempF, secs / 60))
+                }
+                act("Cook started: $name") {
+                    Store.setPending(name)
+                    Anova.startCook(temp, s.unit, secs)
+                }
             },
         )
     }
@@ -298,118 +320,19 @@ fun MainScreen(onChangeToken: () -> Unit) {
 }
 
 @Composable
-fun StatusCard(s: CookerState, now: Long, busy: Boolean, onStop: () -> Unit, onRetry: () -> Unit) {
-    ElevatedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                statusLine(s, now),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                fmtTemp(s.waterC, s.unit),
-                style = MaterialTheme.typography.displayLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                "Water temperature",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (s.cooking) {
-                Spacer(Modifier.height(4.dp))
-                Text("Target ${fmtTemp(s.setpointC, s.unit, 0)}", style = MaterialTheme.typography.titleMedium)
-                if (s.timerStartedAtMs == null && s.timerInitialSec > 0) {
-                    Text(
-                        "Timer: ${fmtLength(s.timerInitialSec / 60)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (s.lowWater) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                ) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                        Text(
-                            "  Water is low. Top up the pot.",
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
-            }
-            if (s.conn == Conn.Failed && !s.tokenRejected) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        s.error ?: "Connection lost",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onRetry) { Text("Retry now") }
-                }
-            }
-            if (s.cooking) {
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onStop,
-                    enabled = !busy,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                ) { Text("Stop cooking", style = MaterialTheme.typography.titleMedium) }
-            }
-        }
-    }
-}
-
-@Composable
-fun PresetCard(p: Preset, unit: String, enabled: Boolean, onClick: () -> Unit) {
-    Card(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(p.name, style = MaterialTheme.typography.titleMedium)
-            Text(p.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "${fmtTemp(fToC(p.tempF), unit, 0)} · ${fmtLength(p.minutes)}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
-fun CustomCard(enabled: Boolean, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Icon(Icons.Default.Add, null)
-            Text("Custom", style = MaterialTheme.typography.titleMedium)
-            Text("Pick your own", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
 fun StartDialog(
     preset: Preset,
     unit: String,
     replacing: Boolean,
     onDismiss: () -> Unit,
-    onStart: (Double, Int) -> Unit,
+    onStart: (temp: Double, seconds: Int, name: String, save: Boolean) -> Unit,
 ) {
     val start = if (unit == "F") preset.tempF else fToC(preset.tempF)
+    var name by remember { mutableStateOf(preset.name) }
     var temp by remember { mutableStateOf(String.format(Locale.US, "%.1f", start).removeSuffix(".0")) }
     var hours by remember { mutableStateOf((preset.minutes / 60).toString()) }
     var mins by remember { mutableStateOf((preset.minutes % 60).toString()) }
+    var save by remember { mutableStateOf(false) }
 
     val (lo, hi) = if (unit == "F") 77.0 to 197.0 else 25.0 to 92.0
     val t = temp.toDoubleOrNull()
@@ -417,12 +340,20 @@ fun StartDialog(
     val m = mins.ifBlank { "0" }.toIntOrNull()
     val tempOk = t != null && t in lo..hi
     val timeOk = h != null && m != null && h in 0..99 && m in 0..59 && h * 60 + m > 0
+    val nameOk = name.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (preset.note.isBlank()) preset.name else "${preset.name} · ${preset.note}") },
+        title = { Text("Start a cook") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, label = { Text("Name") },
+                    singleLine = true, isError = !nameOk, modifier = Modifier.fillMaxWidth(),
+                )
                 OutlinedTextField(
                     value = temp,
                     onValueChange = { temp = it },
@@ -445,6 +376,17 @@ fun StartDialog(
                         singleLine = true, isError = !timeOk, modifier = Modifier.weight(1f),
                     )
                 }
+                if (preset.id.isBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = save, onCheckedChange = { save = it })
+                        Text("Save to My presets")
+                    }
+                }
+                Text(
+                    "The timer starts once the water reaches temperature.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 if (replacing) {
                     Text(
                         "This replaces the cook that's running now.",
@@ -455,7 +397,10 @@ fun StartDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onStart(t!!, h!! * 3600 + m!! * 60) }, enabled = tempOk && timeOk) { Text("Start") }
+            Button(
+                onClick = { onStart(t!!, h!! * 3600 + m!! * 60, name.trim(), save) },
+                enabled = tempOk && timeOk && nameOk,
+            ) { Text("Start") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

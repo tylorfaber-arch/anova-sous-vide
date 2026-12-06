@@ -7,6 +7,10 @@ Developer API, without the app subscription.
 - One-tap presets plus custom temperature and time
 - Start and stop, °F/°C switch
 - Background notifications while cooking: water ready, cook time up, low water
+- Recipe library (28 original recipes) with one-tap "Cook this"
+- My presets: save any cook and reuse it
+- Cook history with star ratings, notes and "Cook again"
+- Ask AI: a Gemini-powered sous vide assistant that can identify food from a photo and start the suggested cook
 
 ## Setup
 
@@ -15,6 +19,11 @@ Developer API, without the app subscription.
 3. Open Sous Vide, paste the token, tap Connect.
 
 The token is stored only on the phone and is sent only to `devices.anovaculinary.io`.
+
+### AI assistant (optional)
+
+Get a free API key at https://aistudio.google.com/apikey and paste it in Settings. The key is stored only
+on the phone and sent only to Google's Gemini API.
 
 ## Build
 

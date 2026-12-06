@@ -10,7 +10,7 @@ object Prefs {
         sp(c).edit().apply { if (t == null) remove("token") else putString("token", t) }.apply()
 }
 
-data class Preset(val name: String, val note: String, val tempF: Double, val minutes: Int)
+data class Preset(val name: String, val note: String, val tempF: Double, val minutes: Int, val id: String = "")
 
 val PRESETS = listOf(
     Preset("Steak", "Medium-rare", 131.0, 90),

@@ -103,6 +103,7 @@ class CookService : Service() {
         }
 
         if (s.cooking) {
+            logHistory(s, now)
             if (s.atTemp && readyFor != s.setpointC) {
                 readyFor = s.setpointC
                 alert(ID_READY, "Water is ready", "It's at ${fmtTemp(s.waterC, s.unit)}. Time to add your food.")
@@ -121,7 +122,23 @@ class CookService : Service() {
         post(ID_ONGOING, ongoing(s))
     }
 
+    /** Opens a history entry for the running cook, naming it from what this app just started. */
+    private fun logHistory(s: CookerState, now: Long) {
+        val setpoint = s.setpointC ?: return
+        val open = Store.openEntry
+        val pending = Store.takePending()
+        when {
+            pending != null && (open == null || pending.second > open.startedAt) ->
+                Store.openCook(pending.first, setpoint, s.timerInitialSec, pending.second)
+            open == null -> Store.openCook("Sous vide cook", setpoint, s.timerInitialSec, now)
+            // The state that named the entry may have been the previous cook's; correct it shortly after.
+            now - open.startedAt < 120_000 && (open.tempC != setpoint || open.timerSec != s.timerInitialSec) ->
+                Store.updateEntry(open.copy(tempC = setpoint, timerSec = s.timerInitialSec))
+        }
+    }
+
     private fun finish() {
+        Store.closeCook()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (!Anova.uiVisible) Anova.disconnect()
