@@ -1,6 +1,8 @@
 package dev.anovaremote
 
 import android.content.Context
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 object Prefs {
@@ -44,18 +46,26 @@ fun fmtLength(min: Int): String {
     }
 }
 
+private val finishFmt = SimpleDateFormat("h:mm a", Locale.US)
+
+fun fmtFinishTime(ms: Long): String = finishFmt.format(Date(ms))
+
 /** One line describing what the cooker is doing, shared by the screen and the notification. */
-fun statusLine(s: CookerState, now: Long = System.currentTimeMillis()): String = when {
-    s.tokenRejected -> "Token rejected. Make a new one"
+fun statusLine(s: CookerState, now: Long = System.currentTimeMillis(), includeClock: Boolean = true): String = when {
+    s.tokenRejected -> "Token rejected · update needed"
     s.conn == Conn.Off -> "Not connected"
     s.conn == Conn.Failed -> "Reconnecting…"
     !s.listReceived -> "Connecting…"
     !s.hasCooker -> "No cooker on this account"
     s.mode == null -> "Waiting for the cooker…"
     !s.online -> "Cooker is offline"
-    !s.cooking -> "Idle"
-    s.timerStartedAtMs != null && !s.timerDone(now) -> "Cooking · ${fmtClock(s.remainingSec(now) ?: 0)} left"
-    s.timerDone(now) -> "Done · holding temperature"
+    !s.cooking -> "Ready to cook"
+    s.timerStartedAtMs != null && !s.timerDone(now) ->
+        if (includeClock) "Cooking · ${fmtClock(s.remainingSec(now) ?: 0)} left" else "Cooking"
+    s.timerDone(now) -> {
+        val overMin = (s.overtimeSec(now) ?: 0) / 60
+        if (overMin >= 1) "Done · holding (+${fmtLength(overMin)})" else "Done · holding temperature"
+    }
     !s.atTemp -> "Heating to ${fmtTemp(s.setpointC, s.unit, 0)}"
     else -> "At temperature"
 }

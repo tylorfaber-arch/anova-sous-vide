@@ -103,7 +103,7 @@ object Gemini {
     // ---------------------------------------------------------------- chat
 
     /** Sends the conversation; returns the assistant's reply, with any COOK suggestion parsed out. */
-    suspend fun ask(history: List<ChatMsg>): Result<ChatMsg> = runCatching {
+    suspend fun ask(history: List<ChatMsg>, cooker: CookerState? = null): Result<ChatMsg> = runCatching {
         val contents = JSONArray()
         history.forEach { m ->
             val parts = JSONArray()
@@ -117,8 +117,21 @@ object Gemini {
             parts.put(JSONObject().put("text", text))
             contents.put(JSONObject().put("role", if (m.fromUser) "user" else "model").put("parts", parts))
         }
+        val sys = buildString {
+            append(SYSTEM)
+            if (cooker != null) {
+                append("\nUser's preferred temperature unit: °${cooker.unit}.")
+                if (cooker.cooking) {
+                    val dish = Store.openEntry?.name ?: "Sous vide cook"
+                    append(" Currently running on the cooker: \"$dish\", water ${fmtTemp(cooker.waterC, cooker.unit)}, ")
+                    append("target ${fmtTemp(cooker.setpointC, cooker.unit, 0)}, status: ${statusLine(cooker)}.")
+                } else if (cooker.hasCooker) {
+                    append(" Cooker is connected and idle (water ${fmtTemp(cooker.waterC, cooker.unit)}).")
+                }
+            }
+        }
         val body = JSONObject()
-            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sys))))
             .put("contents", contents)
         parse(generate(body))
     }

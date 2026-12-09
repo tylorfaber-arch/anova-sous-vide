@@ -23,20 +23,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-/** On launch, checks GitHub for a newer release and offers to download and install it. */
+object UpdateState {
+    val available = MutableStateFlow<Updater.Release?>(null)
+}
+
+/** On launch (or when triggered from Settings), checks GitHub for a newer release and offers to install it. */
 @Composable
 fun UpdatePrompt() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var release by remember { mutableStateOf<Updater.Release?>(null) }
+    val release by UpdateState.available.collectAsStateWithLifecycle()
     var downloading by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var error by remember { mutableStateOf<String?>(null) }
     var needsPermission by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { release = Updater.check(ctx) }
+    LaunchedEffect(Unit) {
+        if (UpdateState.available.value == null) {
+            UpdateState.available.value = Updater.check(ctx)
+        }
+    }
 
     val r = release ?: return
     fun start() {
@@ -45,12 +55,12 @@ fun UpdatePrompt() {
         scope.launch {
             val err = Updater.downloadAndInstall(ctx, r) { progress = it }
             downloading = false
-            if (err == null) release = null else error = err
+            if (err == null) UpdateState.available.value = null else error = err
         }
     }
 
     AlertDialog(
-        onDismissRequest = { if (!downloading) release = null },
+        onDismissRequest = { if (!downloading) UpdateState.available.value = null },
         title = { Text("Update available: ${r.version}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -72,12 +82,12 @@ fun UpdatePrompt() {
                 }
                 if (downloading) {
                     LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text("Downloading…", style = MaterialTheme.typography.bodySmall)
+                    Text("Downloading… ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },
         confirmButton = { Button(onClick = { start() }, enabled = !downloading) { Text("Update") } },
-        dismissButton = { TextButton(onClick = { release = null }, enabled = !downloading) { Text("Later") } },
+        dismissButton = { TextButton(onClick = { UpdateState.available.value = null }, enabled = !downloading) { Text("Later") } },
     )
 }

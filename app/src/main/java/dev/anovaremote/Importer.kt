@@ -1,5 +1,6 @@
 package dev.anovaremote
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.text.Html
@@ -13,7 +14,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URI
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -351,10 +355,30 @@ object Importer {
 
     // ---------------------------------------------------------------- images
 
-    private val images = LruCache<String, Bitmap>(12)
+    private val images = LruCache<String, Bitmap>(32)
+    @Volatile private var diskDir: File? = null
+
+    fun init(ctx: Context) {
+        diskDir = File(ctx.cacheDir, "recipe_imgs").apply { mkdirs() }
+    }
+
+    private fun diskFile(url: String): File? {
+        val dir = diskDir ?: return null
+        val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
+            .joinToString("") { "%02x".format(it) }.take(32)
+        return File(dir, "$hash.jpg")
+    }
 
     fun loadBitmap(url: String): Bitmap? {
         images.get(url)?.let { return it }
+        val cached = diskFile(url)
+        if (cached != null && cached.exists() && cached.length() > 0) {
+            BitmapFactory.decodeFile(cached.absolutePath)?.let {
+                cached.setLastModified(System.currentTimeMillis())
+                images.put(url, it)
+                return it
+            }
+        }
         val bytes = http.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute()
             .use { if (it.isSuccessful) it.body?.bytes() else null } ?: return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -362,7 +386,18 @@ object Importer {
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1200) sample *= 2
         val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-        bmp?.let { images.put(url, it) }
+        if (bmp != null) {
+            images.put(url, bmp)
+            runCatching {
+                if (cached != null) {
+                    FileOutputStream(cached).use { bmp.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                    val files = diskDir?.listFiles()
+                    if (files != null && files.size > 80) {
+                        files.sortedBy { it.lastModified() }.take(files.size - 80).forEach { it.delete() }
+                    }
+                }
+            }
+        }
         return bmp
     }
 }

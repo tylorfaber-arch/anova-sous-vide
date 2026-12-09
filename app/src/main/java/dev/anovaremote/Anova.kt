@@ -38,6 +38,7 @@ data class CookerState(
     val unit: String = "F",
     val waterC: Double? = null,
     val setpointC: Double? = null,
+    val heatStartC: Double? = null,
     val timerMode: String? = null,
     val timerInitialSec: Int = 0,
     val timerStartedAtMs: Long? = null,
@@ -53,6 +54,29 @@ data class CookerState(
     fun remainingSec(nowMs: Long = System.currentTimeMillis()): Int? {
         val start = timerStartedAtMs ?: return null
         return (timerInitialSec - ((nowMs - start) / 1000).toInt()).coerceAtLeast(0)
+    }
+
+    fun finishAtMs(): Long? {
+        val start = timerStartedAtMs ?: return null
+        return if (timerInitialSec > 0) start + timerInitialSec * 1000L else null
+    }
+
+    fun overtimeSec(nowMs: Long = System.currentTimeMillis()): Int? {
+        val end = finishAtMs() ?: return null
+        return if (nowMs >= end) ((nowMs - end) / 1000).toInt() else null
+    }
+
+    fun heatProgress(): Float? {
+        if (!cooking || waterC == null || setpointC == null) return null
+        if (atTemp) return 1f
+        val base = (heatStartC ?: (setpointC - 20.0)).coerceAtMost(setpointC - 2.0)
+        return ((waterC - base) / (setpointC - base)).toFloat().coerceIn(0.04f, 0.99f)
+    }
+
+    fun timerProgress(nowMs: Long = System.currentTimeMillis()): Float? {
+        if (timerStartedAtMs == null || timerInitialSec <= 0) return null
+        val rem = remainingSec(nowMs) ?: return null
+        return (1f - rem.toFloat() / timerInitialSec.toFloat()).coerceIn(0f, 1f)
     }
 
     fun timerDone(nowMs: Long = System.currentTimeMillis()) =
@@ -202,13 +226,22 @@ object Anova {
         val sensor = nodes?.optJSONObject("waterTemperatureSensor")
         val timer = nodes?.optJSONObject("timer")
         val low = nodes?.optJSONObject("lowWater")
+        val mode = s?.optString("mode")
+        val water = sensor?.optJSONObject("current")?.doubleOrNull("celsius")
+        val setpoint = sensor?.optJSONObject("setpoint")?.doubleOrNull("celsius")
+        val heatStart = when {
+            mode != "cook" -> null
+            old.heatStartC != null && old.setpointC == setpoint -> old.heatStartC
+            else -> water ?: old.heatStartC
+        }
         return old.copy(
             online = sys?.optBoolean("online", true) ?: true,
             firmware = sys?.optString("firmwareVersion"),
-            mode = s?.optString("mode"),
+            mode = mode,
             unit = s?.optString("temperatureUnit")?.takeIf { it == "C" || it == "F" } ?: old.unit,
-            waterC = sensor?.optJSONObject("current")?.doubleOrNull("celsius"),
-            setpointC = sensor?.optJSONObject("setpoint")?.doubleOrNull("celsius"),
+            waterC = water,
+            setpointC = setpoint,
+            heatStartC = heatStart,
             timerMode = timer?.optString("mode"),
             timerInitialSec = timer?.optInt("initial", 0) ?: 0,
             timerStartedAtMs = timer?.let { startedAt(it) },

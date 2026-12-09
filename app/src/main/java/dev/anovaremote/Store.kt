@@ -13,6 +13,7 @@ class SousVideApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Store.init(this)
+        Importer.init(this)
     }
 }
 
@@ -28,7 +29,7 @@ data class CookEntry(
     val note: String = "",
 )
 
-/** Small app-wide store: saved presets, cook history, and settings, kept in SharedPreferences as JSON. */
+/** Small app-wide store: saved presets, cook history, chat, and settings, kept in SharedPreferences as JSON. */
 object Store {
     private lateinit var sp: SharedPreferences
 
@@ -42,12 +43,16 @@ object Store {
     /** Recipes imported from the web, newest first. */
     val myRecipes: StateFlow<List<Recipe>> = _recipes
 
+    private val _chat = MutableStateFlow<List<ChatMsg>>(emptyList())
+    val chat: StateFlow<List<ChatMsg>> = _chat
+
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
         sp = ctx.applicationContext.getSharedPreferences("store", Context.MODE_PRIVATE)
         _presets.value = runCatching { parsePresets(JSONArray(sp.getString("presets", "[]"))) }.getOrDefault(emptyList())
         _history.value = runCatching { parseHistory(JSONArray(sp.getString("history", "[]"))) }.getOrDefault(emptyList())
         _recipes.value = runCatching { parseRecipes(JSONArray(sp.getString("recipes", "[]"))) }.getOrDefault(emptyList())
+        _chat.value = runCatching { parseChat(JSONArray(sp.getString("chat", "[]"))) }.getOrDefault(emptyList())
     }
 
     // ---------------------------------------------------------------- imported recipes
@@ -111,7 +116,9 @@ object Store {
 
     fun savePreset(p: Preset) {
         val withId = if (p.id.isBlank()) p.copy(id = UUID.randomUUID().toString()) else p
-        _presets.value = _presets.value.filter { it.id != withId.id } + withId
+        val exists = _presets.value.any { it.id == withId.id }
+        _presets.value = if (exists) _presets.value.map { if (it.id == withId.id) withId else it }
+        else _presets.value + withId
         sp.edit().putString("presets", presetsJson(_presets.value).toString()).apply()
     }
 
@@ -154,6 +161,11 @@ object Store {
         writeHistory(listOf(e) + _history.value)
     }
 
+    fun adjustOpenCook(tempC: Double, timerSec: Int) {
+        val open = openEntry ?: return
+        updateEntry(open.copy(tempC = tempC, timerSec = timerSec))
+    }
+
     fun closeCook(at: Long = System.currentTimeMillis()) {
         if (openEntry == null) return
         writeHistory(_history.value.map { if (it.endedAt == null) it.copy(endedAt = at) else it })
@@ -182,5 +194,39 @@ object Store {
             o.getLong("startedAt"), if (o.isNull("endedAt")) null else o.getLong("endedAt"),
             o.optInt("rating"), o.optString("note"),
         )
+    }
+
+    // ---------------------------------------------------------------- chat
+
+    fun addChat(msg: ChatMsg) {
+        _chat.value = (_chat.value + msg).takeLast(40)
+        writeChat()
+    }
+
+    fun clearChat() {
+        _chat.value = emptyList()
+        sp.edit().remove("chat").apply()
+    }
+
+    private fun writeChat() {
+        val a = JSONArray()
+        _chat.value.takeLast(30).forEach { m ->
+            val o = JSONObject().put("fromUser", m.fromUser).put("text", m.text)
+            m.cook?.let { c ->
+                o.put("cook", JSONObject().put("name", c.name).put("note", c.note)
+                    .put("tempF", c.tempF).put("minutes", c.minutes))
+            }
+            a.put(o)
+        }
+        sp.edit().putString("chat", a.toString()).apply()
+    }
+
+    private fun parseChat(a: JSONArray) = (0 until a.length()).mapNotNull { i ->
+        val o = a.optJSONObject(i) ?: return@mapNotNull null
+        val text = o.optString("text")
+        val cook = o.optJSONObject("cook")?.let { c ->
+            Preset(c.getString("name"), c.optString("note", "Suggested by Gemini"), c.getDouble("tempF"), c.getInt("minutes"))
+        }
+        if (text.isBlank() && cook == null) null else ChatMsg(o.optBoolean("fromUser"), text, null, cook)
     }
 }

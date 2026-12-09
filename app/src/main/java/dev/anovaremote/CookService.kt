@@ -150,22 +150,41 @@ class CookService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun ongoing(s: CookerState) = NotificationCompat.Builder(this, CH_STATUS)
-        .setSmallIcon(R.drawable.ic_stat)
-        .setContentTitle(statusLine(s))
-        .setContentText("Water ${fmtTemp(s.waterC, s.unit)} · Target ${fmtTemp(s.setpointC, s.unit, 0)}")
-        .setOngoing(true)
-        .setOnlyAlertOnce(true)
-        .setSilent(true)
-        .setContentIntent(openApp())
-        .addAction(
-            0, "Stop cooking",
-            PendingIntent.getService(
-                this, 1, Intent(this, CookService::class.java).setAction(ACTION_STOP_COOK),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            ),
-        )
-        .build()
+    private fun ongoing(s: CookerState): android.app.Notification {
+        val now = System.currentTimeMillis()
+        val countingDown = s.cooking && s.timerStartedAtMs != null && !s.timerDone(now) && s.timerInitialSec > 0
+        val cookName = Store.openEntry?.name?.takeIf { s.cooking && it != "Sous vide cook" }
+        val title = when {
+            countingDown && cookName != null -> "Cooking · $cookName"
+            countingDown -> "Cooking"
+            cookName != null -> "${statusLine(s, now)} · $cookName"
+            else -> statusLine(s, now)
+        }
+        val b = NotificationCompat.Builder(this, CH_STATUS)
+            .setSmallIcon(R.drawable.ic_stat)
+            .setContentTitle(title)
+            .setContentText("Water ${fmtTemp(s.waterC, s.unit)} · Target ${fmtTemp(s.setpointC, s.unit, 0)}")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setContentIntent(openApp())
+            .addAction(
+                0, "Stop cooking",
+                PendingIntent.getService(
+                    this, 1, Intent(this, CookService::class.java).setAction(ACTION_STOP_COOK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        if (countingDown) {
+            b.setWhen((s.timerStartedAtMs ?: now) + s.timerInitialSec * 1000L)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+        } else {
+            b.setShowWhen(false).setUsesChronometer(false)
+        }
+        return b.build()
+    }
 
     private fun alert(id: Int, title: String, text: String) = post(
         id,
