@@ -63,6 +63,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -224,6 +225,7 @@ fun StatusCard(
     onChangeToken: () -> Unit,
 ) {
     val open by Store.history.collectAsStateWithLifecycle()
+    val autoStop by Store.autoStop.collectAsStateWithLifecycle()
     val dishName = open.firstOrNull { it.endedAt == null }?.name?.takeIf { s.cooking }
     val palette = phasePalette(s, now)
     val tnum = MaterialTheme.typography.displayMedium.copy(
@@ -403,8 +405,30 @@ fun StatusCard(
                 }
             }
 
-            // Active cook controls: Adjust, +15 min, Stop
+            // Active cook controls: Auto-stop toggle, Adjust, +15 min, Stop
             if (s.cooking) {
+                if (!s.timerDone(now)) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { Store.setAutoStop(!autoStop) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("Stop cooker when timer ends", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (autoStop) "Turns off heat automatically (needs phone online)"
+                                else "Holds temperature after timer ends",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = autoStop, onCheckedChange = { Store.setAutoStop(it) })
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FilledTonalButton(
                         onClick = onAdjust,
@@ -927,6 +951,7 @@ fun SettingsScreen(onBack: () -> Unit, onChangeToken: () -> Unit) {
     var confirmToken by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
+    var defaultAutoStop by remember { mutableStateOf(Store.defaultAutoStop) }
 
     BackHandler(onBack = onBack)
     Scaffold(
@@ -975,6 +1000,36 @@ fun SettingsScreen(onBack: () -> Unit, onChangeToken: () -> Unit) {
                     "${s.cookerName}${s.firmware?.takeIf { it.isNotBlank() }?.let { " · Firmware $it" } ?: ""}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        defaultAutoStop = !defaultAutoStop
+                        Store.defaultAutoStop = defaultAutoStop
+                        if (!s.cooking) Store.setAutoStop(defaultAutoStop)
+                    }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Stop cooker when timer ends by default", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Shuts off heat instead of holding temperature. Requires your phone to stay connected.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = defaultAutoStop,
+                    onCheckedChange = {
+                        defaultAutoStop = it
+                        Store.defaultAutoStop = it
+                        if (!s.cooking) Store.setAutoStop(it)
+                    },
                 )
             }
             OutlinedButton(onClick = { confirmToken = true }) { Text("Change Anova token") }

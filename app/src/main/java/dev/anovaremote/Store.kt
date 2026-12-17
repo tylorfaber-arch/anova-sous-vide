@@ -46,6 +46,10 @@ object Store {
     private val _chat = MutableStateFlow<List<ChatMsg>>(emptyList())
     val chat: StateFlow<List<ChatMsg>> = _chat
 
+    private val _autoStop = MutableStateFlow(false)
+    /** Whether the currently running cook should shut off the cooker when the timer finishes. */
+    val autoStop: StateFlow<Boolean> = _autoStop
+
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
         sp = ctx.applicationContext.getSharedPreferences("store", Context.MODE_PRIVATE)
@@ -53,6 +57,7 @@ object Store {
         _history.value = runCatching { parseHistory(JSONArray(sp.getString("history", "[]"))) }.getOrDefault(emptyList())
         _recipes.value = runCatching { parseRecipes(JSONArray(sp.getString("recipes", "[]"))) }.getOrDefault(emptyList())
         _chat.value = runCatching { parseChat(JSONArray(sp.getString("chat", "[]"))) }.getOrDefault(emptyList())
+        _autoStop.value = sp.getBoolean("auto_stop_current", false)
     }
 
     // ---------------------------------------------------------------- imported recipes
@@ -109,6 +114,15 @@ object Store {
     var geminiModel: String
         get() = sp.getString("gemini_model", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
         set(v) = sp.edit().putString("gemini_model", v.trim()).apply()
+
+    var defaultAutoStop: Boolean
+        get() = sp.getBoolean("default_auto_stop", false)
+        set(v) = sp.edit().putBoolean("default_auto_stop", v).apply()
+
+    fun setAutoStop(enabled: Boolean) {
+        _autoStop.value = enabled
+        sp.edit().putBoolean("auto_stop_current", enabled).apply()
+    }
 
     const val DEFAULT_MODEL = "gemini-3.8-flash"
 

@@ -73,9 +73,17 @@ class CookService : Service() {
         )
         Prefs.token(this)?.let { Anova.connect(it) }
         scope.launch { Anova.state.collect { onState(it) } }
+        scope.launch { Store.autoStop.collect { onState(Anova.state.value) } }
         scope.launch {
             while (true) {
-                delay(15_000)
+                val s = Anova.state.value
+                val rem = s.remainingSec()
+                val waitMs = if (s.cooking && Store.autoStop.value && rem != null && rem in 1..20) {
+                    (rem * 1000L + 500L).coerceAtMost(15_000L)
+                } else {
+                    15_000L
+                }
+                delay(waitMs)
                 onState(Anova.state.value)
             }
         }
@@ -110,7 +118,23 @@ class CookService : Service() {
             }
             if (s.timerDone(now) && doneFor != (s.timerStartedAtMs ?: -1L)) {
                 doneFor = s.timerStartedAtMs ?: -1L
-                alert(ID_DONE, "Cook time is up", "Holding at ${fmtTemp(s.setpointC, s.unit, 0)}. Take it out whenever you're ready.")
+                if (Store.autoStop.value) {
+                    scope.launch {
+                        var err: String? = null
+                        repeat(3) { attempt ->
+                            err = Anova.stopCook()
+                            if (err == null) return@repeat
+                            if (attempt < 2) delay(3_000)
+                        }
+                        if (err == null) {
+                            alert(ID_DONE, "Cook finished · cooker stopped", "Timer ended and the cooker was turned off.")
+                        } else {
+                            alert(ID_DONE, "Cook finished · couldn't stop cooker", "Auto-stop failed ($err). Open the app to stop it.")
+                        }
+                    }
+                } else {
+                    alert(ID_DONE, "Cook time is up", "Holding at ${fmtTemp(s.setpointC, s.unit, 0)}. Take it out whenever you're ready.")
+                }
             }
             if (s.lowWater && !lowAlerted) {
                 lowAlerted = true
@@ -139,6 +163,7 @@ class CookService : Service() {
 
     private fun finish() {
         Store.closeCook()
+        Store.setAutoStop(Store.defaultAutoStop)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (!Anova.uiVisible) Anova.disconnect()
@@ -160,10 +185,11 @@ class CookService : Service() {
             cookName != null -> "${statusLine(s, now)} · $cookName"
             else -> statusLine(s, now)
         }
+        val autoStopNote = if (s.cooking && Store.autoStop.value && !s.timerDone(now)) " · Auto-stop on" else ""
         val b = NotificationCompat.Builder(this, CH_STATUS)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
-            .setContentText("Water ${fmtTemp(s.waterC, s.unit)} · Target ${fmtTemp(s.setpointC, s.unit, 0)}")
+            .setContentText("Water ${fmtTemp(s.waterC, s.unit)} · Target ${fmtTemp(s.setpointC, s.unit, 0)}$autoStopNote")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)

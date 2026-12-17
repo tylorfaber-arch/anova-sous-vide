@@ -440,13 +440,14 @@ fun Home(onChangeToken: () -> Unit) {
             unit = s.unit,
             replacing = s.cooking,
             onDismiss = { chosen = null },
-            onStart = { temp, secs, name, save, note ->
+            onStart = { temp, secs, name, save, note, autoStop ->
                 chosen = null
                 if (save) {
                     val tempF = if (s.unit == "F") temp else temp * 9 / 5 + 32
                     val noteText = note.ifBlank { fmtLength(secs / 60) }
                     Store.savePreset(Preset(name, noteText, tempF, secs / 60, id = p.id))
                 }
+                Store.setAutoStop(autoStop)
                 act("Cook started: $name") {
                     Store.setPending(name)
                     Anova.startCook(temp, s.unit, secs)
@@ -463,18 +464,25 @@ fun Home(onChangeToken: () -> Unit) {
         } else {
             (s.timerInitialSec / 60).coerceAtLeast(1)
         }
+        val curAutoStop by Store.autoStop.collectAsStateWithLifecycle()
         AdjustCookDialog(
             currentTempC = s.setpointC!!,
             currentMinutes = remMin,
             timerRunning = s.timerStartedAtMs != null && !s.timerDone(now),
+            currentAutoStop = curAutoStop,
             unit = s.unit,
             onDismiss = { adjusting = false },
-            onApply = { newTemp, newSecs ->
+            onApply = { newTemp, newSecs, newAutoStop, cookChanged ->
                 adjusting = false
-                val newTempC = if (s.unit == "C") newTemp else fToC(newTemp)
-                act("Updated cook to ${String.format(Locale.US, "%.1f", newTemp).removeSuffix(".0")}°${s.unit} · ${fmtLength(newSecs / 60)}") {
-                    Store.adjustOpenCook(newTempC, newSecs)
-                    Anova.startCook(newTemp, s.unit, newSecs)
+                Store.setAutoStop(newAutoStop)
+                if (cookChanged) {
+                    val newTempC = if (s.unit == "C") newTemp else fToC(newTemp)
+                    act("Updated cook to ${String.format(Locale.US, "%.1f", newTemp).removeSuffix(".0")}°${s.unit} · ${fmtLength(newSecs / 60)}") {
+                        Store.adjustOpenCook(newTempC, newSecs)
+                        Anova.startCook(newTemp, s.unit, newSecs)
+                    }
+                } else {
+                    showMsg(if (newAutoStop) "Cooker will stop when timer ends" else "Cooker will hold temp when timer ends")
                 }
             },
         )
@@ -666,7 +674,7 @@ fun StartDialog(
     unit: String,
     replacing: Boolean,
     onDismiss: () -> Unit,
-    onStart: (temp: Double, seconds: Int, name: String, save: Boolean, note: String) -> Unit,
+    onStart: (temp: Double, seconds: Int, name: String, save: Boolean, note: String, autoStop: Boolean) -> Unit,
 ) {
     val start = if (unit == "F") preset.tempF else fToC(preset.tempF)
     var name by remember { mutableStateOf(preset.name) }
@@ -675,6 +683,7 @@ fun StartDialog(
     var hours by remember { mutableStateOf((preset.minutes / 60).toString()) }
     var mins by remember { mutableStateOf((preset.minutes % 60).toString()) }
     var save by remember { mutableStateOf(false) }
+    var autoStop by remember { mutableStateOf(Store.defaultAutoStop) }
 
     val (lo, hi) = if (unit == "F") 77.0 to 197.0 else 25.0 to 92.0
     val t = temp.toDoubleOrNull()
@@ -701,6 +710,20 @@ fun StartDialog(
                     hours = hours, onHours = { hours = it }, mins = mins, onMins = { mins = it },
                     tempOk = tempOk, timeOk = timeOk, lo = lo, hi = hi,
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { autoStop = !autoStop },
+                ) {
+                    Checkbox(checked = autoStop, onCheckedChange = { autoStop = it })
+                    Column {
+                        Text("Stop cooker when timer finishes", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Turns off heat instead of holding temperature",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().clickable { save = !save },
@@ -732,7 +755,7 @@ fun StartDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onStart(t!!, h!! * 3600 + m!! * 60, name.trim(), save, note.trim()) },
+                onClick = { onStart(t!!, h!! * 3600 + m!! * 60, name.trim(), save, note.trim(), autoStop) },
                 enabled = tempOk && timeOk && nameOk,
             ) { Text("Start") }
         },
@@ -745,14 +768,17 @@ fun AdjustCookDialog(
     currentTempC: Double,
     currentMinutes: Int,
     timerRunning: Boolean,
+    currentAutoStop: Boolean,
     unit: String,
     onDismiss: () -> Unit,
-    onApply: (temp: Double, seconds: Int) -> Unit,
+    onApply: (temp: Double, seconds: Int, autoStop: Boolean, cookChanged: Boolean) -> Unit,
 ) {
     val start = cToUnit(currentTempC, unit)
-    var temp by remember { mutableStateOf(String.format(Locale.US, "%.1f", start).removeSuffix(".0")) }
+    val initialTempStr = remember(start) { String.format(Locale.US, "%.1f", start).removeSuffix(".0") }
+    var temp by remember { mutableStateOf(initialTempStr) }
     var hours by remember { mutableStateOf((currentMinutes / 60).toString()) }
     var mins by remember { mutableStateOf((currentMinutes % 60).toString()) }
+    var autoStop by remember { mutableStateOf(currentAutoStop) }
 
     val (lo, hi) = if (unit == "F") 77.0 to 197.0 else 25.0 to 92.0
     val t = temp.toDoubleOrNull()
@@ -775,6 +801,20 @@ fun AdjustCookDialog(
                     tempOk = tempOk, timeOk = timeOk, lo = lo, hi = hi,
                     quickLabel = if (timerRunning) "Remaining time" else "Cook timer",
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { autoStop = !autoStop },
+                ) {
+                    Checkbox(checked = autoStop, onCheckedChange = { autoStop = it })
+                    Column {
+                        Text("Stop cooker when timer finishes", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Turns off heat instead of holding temperature",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 Text(
                     if (timerRunning) "Updates target temperature and remaining countdown without stopping the bath."
                     else "Updates target temperature and timer in place.",
@@ -786,7 +826,11 @@ fun AdjustCookDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onApply(t!!, h!! * 3600 + m!! * 60) },
+                onClick = {
+                    val newTotalMin = h!! * 60 + m!!
+                    val cookChanged = temp.trim() != initialTempStr || newTotalMin != currentMinutes
+                    onApply(t!!, newTotalMin * 60, autoStop, cookChanged)
+                },
                 enabled = tempOk && timeOk,
             ) { Text("Update") }
         },

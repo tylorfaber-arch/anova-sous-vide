@@ -12,8 +12,8 @@ android {
         applicationId = "dev.anovaremote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3"
+        versionCode = 6
+        versionName = "1.3.1"
     }
 
     // Must stay the same key as the installed app, or Android refuses updates.
