@@ -1,5 +1,7 @@
 # Sous Vide (Anova remote)
 
+## [⬇ Download the latest version](https://github.com/tylorfaber-arch/anova-sous-vide/releases/latest)
+
 A small Android app for controlling an Anova Wi-Fi sous vide cooker through Anova's official
 Developer API, without the app subscription.
 

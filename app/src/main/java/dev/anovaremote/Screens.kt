@@ -614,7 +614,7 @@ fun HistoryTab(
             Text("No cooks yet", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Cooks you run show up here so you can rename, rate, and save your favorites as presets.",
+                "Your cooks show up here.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -839,11 +839,6 @@ fun AskTab(
                         suggestions.forEach { q ->
                             AssistChip(onClick = { input = q }, label = { Text(q) })
                         }
-                        Text(
-                            "Or tap + to send a photo of your food.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }

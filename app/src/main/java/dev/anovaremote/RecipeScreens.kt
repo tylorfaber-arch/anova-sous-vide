@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -345,11 +344,11 @@ fun RecipeDetail(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AssistChip(onClick = { if (r.imported) editing = true }, label = { Text(r.tempLabel(unit)) })
-            if (r.timeRange.isNotBlank()) {
-                AssistChip(onClick = { if (r.imported) editing = true }, label = { Text(r.timeRange) })
-            }
-            AssistChip(onClick = { if (r.imported) editing = true }, label = { Text(r.category) })
+            Text(
+                listOf(r.tempLabel(unit), r.timeRange, r.category).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = if (r.imported) Modifier.clickable { editing = true }.padding(vertical = 8.dp) else Modifier,
+            )
             FilterChip(
                 selected = keepAwake,
                 onClick = { keepAwake = !keepAwake },
@@ -421,11 +420,6 @@ fun RecipeDetail(
         }
         if (r.steps.isNotEmpty()) {
             SectionTitle("Steps")
-            Text(
-                "Tap a step to mark your place.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             var n = 0
             r.steps.forEachIndexed { idx, step ->
                 if (step.endsWith(":") && step.length < 60) {
